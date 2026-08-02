@@ -38,6 +38,11 @@ const certSchema = new mongoose.Schema({
   programType: { type: String, default: null },
   jurisdiction: { type: String, enum: ['EU', 'US', null], default: null, index: true },
 
+  // Workflow: the reviewer assigned to this certification case. Can be a
+  // Sub-Admin (assignedReviewerId set) or the Main Admin (id null, name kept).
+  assignedReviewerId: { type: mongoose.Schema.Types.ObjectId, ref: 'SubAdmin', default: null, index: true },
+  assignedReviewerName: { type: String, default: null },
+
   metadataHash: { type: String, required: true, unique: true }, // sha256; UNIQUE (gap-compensation)
   // file metadata
   originalFilename: { type: String },

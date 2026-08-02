@@ -42,8 +42,7 @@ function asDocItem(cert, companyName = null) {
  * submitDocument — re-hash the uploaded file, anchor via store_document, mirror.
  * The company must be approved (active / whitelisted) to anchor.
  */
-async function submitDocument({ buffer, filename, subject, programId = null, mimeType = null, size = null, companyId, requestedByUserId, adapter = getAdapter() }) {
-  if (!buffer || !buffer.length) throw new AppError(400, 'File is required');
+async function submitDocument({ buffer, filename, subject, programId = null, assignedReviewerId = null, mimeType = null, size = null, companyId, requestedByUserId, adapter = getAdapter() }) {
   if (!filename) throw new AppError(400, 'filename is required');
   if (!companyId) throw new AppError(400, 'companyId is required');
 
@@ -58,11 +57,55 @@ async function submitDocument({ buffer, filename, subject, programId = null, mim
   const resolvedSubject = (subject && String(subject).trim()) || (program && program.name) || null;
   if (!resolvedSubject) throw new AppError(400, 'subject or programId is required');
 
+  // Resolve the assigned reviewer: a Sub-Admin id, or the 'main_admin' sentinel.
+  let reviewerId = null;
+  let reviewerName = null;
+  if (assignedReviewerId) {
+    if (assignedReviewerId === 'main_admin') {
+      reviewerName = 'Main Admin';
+    } else {
+      const sa = await SubAdmin.findById(assignedReviewerId);
+      if (!sa) throw new AppError(404, 'Assigned reviewer not found');
+      reviewerId = sa._id;
+      reviewerName = sa.name;
+    }
+  }
+
   const company = await Company.findById(companyId).select('+walletSecretEnc');
   if (!company) throw new AppError(404, 'Company not found');
   if (company.status !== 'active') {
-    throw new AppError(403, 'Company must be approved (whitelisted) before submitting documents');
+    throw new AppError(403, 'Company must be approved (whitelisted) before creating a workflow');
   }
+
+  // Snapshot the program + assigned reviewer onto a certificate/workflow record.
+  const applyMeta = (cert) => {
+    if (program) {
+      cert.programId = program._id;
+      cert.programName = program.name;
+      cert.programType = program.type;
+      cert.jurisdiction = program.jurisdiction;
+    }
+    if (assignedReviewerId) {
+      cert.assignedReviewerId = reviewerId;
+      cert.assignedReviewerName = reviewerName;
+    }
+  };
+
+  // No-file workflow (current model — supporting docs live off-platform, e.g.
+  // Airtable). The certification case is created in the DB only; the Final
+  // Certificate PDF is uploaded + anchored on-chain later, at issue time.
+  if (!buffer || !buffer.length) {
+    const wfHash = sha256(crypto.randomBytes(32));
+    const cert = await indexer.mirrorStoredDocument({
+      metadataHash: wfHash, certificateName: filename, subject: resolvedSubject, companyId, requestedByUserId,
+      network: company?.metadata?.network || 'testnet',
+    });
+    applyMeta(cert);
+    await cert.save();
+    logger.info('Workflow created (no file, off-chain)', { id: cert._id, companyId: String(companyId) });
+    return asDocItem(cert, company.name);
+  }
+
   if (!company.walletAddress) throw new AppError(409, 'Company has no wallet address');
 
   // RE-HASH server-side — the source of truth for the on-chain anchor.
@@ -102,13 +145,7 @@ async function submitDocument({ buffer, filename, subject, programId = null, mim
   mirrored.originalFilename = filename;
   if (mimeType) mirrored.mimeType = mimeType;
   if (size != null) mirrored.size = size;
-  // Snapshot the compliance program + jurisdiction onto the certificate.
-  if (program) {
-    mirrored.programId = program._id;
-    mirrored.programName = program.name;
-    mirrored.programType = program.type;
-    mirrored.jurisdiction = program.jurisdiction;
-  }
+  applyMeta(mirrored);
   await mirrored.save();
 
   logger.info('Document submitted', { id: mirrored._id, hashShort: metadataHash.slice(0, 12), companyId: String(companyId) });
@@ -116,7 +153,7 @@ async function submitDocument({ buffer, filename, subject, programId = null, mim
 }
 
 /** listDocuments — role-scoped + paginated list of DocItems. */
-async function listDocuments({ user, page = 1, limit = 20, status = null }) {
+async function listDocuments({ user, page = 1, limit = 20, status = null, workflowStatus = null }) {
   page = Math.max(1, parseInt(page, 10) || 1);
   limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
 
@@ -126,8 +163,12 @@ async function listDocuments({ user, page = 1, limit = 20, status = null }) {
     if (!user.companyId) return { items: [], total: 0, page, limit };
     filter.companyId = user.companyId;
   }
+  // Workflow status filter: completed = reached the registry; in_progress = rest.
+  const COMPLETED = ['issued', 'revoked', 'expired'];
+  if (workflowStatus === 'completed') filter.status = { $in: COMPLETED };
+  else if (workflowStatus === 'in_progress') filter.status = { $nin: COMPLETED };
   // Only accept a known string status (audit #8: reject injected objects).
-  if (typeof status === 'string' && DOC_STATUSES.includes(status)) filter.status = status;
+  else if (typeof status === 'string' && DOC_STATUSES.includes(status)) filter.status = status;
 
   const [docs, total] = await Promise.all([
     Certificate.find(filter)
@@ -360,7 +401,7 @@ async function reviewDocument({ id, reviewerUserId, decision, complianceScore, c
  * issueDocument — enforce the review-before-issue gate (gap #2), then anchor
  * issue_certificate (main-admin custodial) and mirror.
  */
-async function issueDocument({ id, issuerUserId, expiryAt = null, adapter = getAdapter() }) {
+async function issueDocument({ id, issuerUserId, expiryAt = null, buffer = null, filename = null, mimeType = null, adapter = getAdapter() }) {
   const cert = await Certificate.findById(id).populate('companyId', 'name');
   if (!cert) throw new AppError(404, 'Document not found');
 
@@ -384,6 +425,17 @@ async function issueDocument({ id, issuerUserId, expiryAt = null, adapter = getA
   }
   const expiryUnix = Math.floor(expiryDate.getTime() / 1000);
 
+  // Final Certificate PDF (the only file the platform stores). For a workflow
+  // that was never anchored (created without a file), the PDF's hash becomes the
+  // certificate's verifiable on-chain hash so public verify-by-file works.
+  if (buffer && buffer.length && !cert.chain?.txHashStore) {
+    const pdfHash = sha256(buffer);
+    const clash = await Certificate.findOne({ metadataHash: pdfHash, _id: { $ne: cert._id } });
+    if (clash) throw new AppError(409, 'A certificate with the same file hash already exists');
+    cert.metadataHash = pdfHash;
+    await cert.save();
+  }
+
   const mainAdmin = await adapter.mainAdminAddress();
   const { mirrored } = await indexer.writeThrough({
     adapter,
@@ -393,6 +445,22 @@ async function issueDocument({ id, issuerUserId, expiryAt = null, adapter = getA
     meta: { certificateId: cert._id, submittedByUserId: issuerUserId },
     mirror: { op: 'mirrorIssuedCertificate', payload: { metadataHash: cert.metadataHash, expiryUnix } },
   });
+
+  // Persist the Final Certificate PDF so it can be downloaded from the registry.
+  if (buffer && buffer.length) {
+    try {
+      const stored = await storage.saveBuffer(buffer, {
+        filename: filename || 'certificate.pdf',
+        mimeType: mimeType || 'application/pdf',
+      });
+      mirrored.storage = { provider: stored.provider, key: stored.key, path: stored.path || undefined };
+      mirrored.originalFilename = filename || 'certificate.pdf';
+      mirrored.mimeType = mimeType || 'application/pdf';
+      await mirrored.save();
+    } catch (e) {
+      logger.warn('Final certificate PDF storage failed (certificate remains issued)', { id: mirrored._id, error: e.message });
+    }
+  }
 
   if (cert.requestedByUserId) {
     await notify({

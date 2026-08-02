@@ -14,12 +14,13 @@ function bufferFromReq(req) {
 
 async function submitDocument(req, res, next) {
   try {
-    const { subject, programId } = req.body || {};
-    const filename = req.body.filename || req.file?.originalname;
-    if (!req.file) return res.status(400).json({ success: false, message: 'File is required' });
+    const { subject, programId, assignedReviewerId } = req.body || {};
+    const filename = req.body.filename || req.file?.originalname || 'Certification workflow';
+    // File is now OPTIONAL — workflows are created without company documents
+    // (supporting docs live off-platform). A program or subject is still required.
     if (!subject && !programId) return res.status(400).json({ success: false, message: 'subject or programId is required' });
 
-    // Company admins submit for their OWN company; admins may pass companyId.
+    // Company admins create for their OWN company; admins may pass companyId.
     const companyId = isCompany(req.user.role) ? req.user.companyId : (req.body.companyId || req.user.companyId);
 
     const doc = await documentService.submitDocument({
@@ -27,8 +28,9 @@ async function submitDocument(req, res, next) {
       filename,
       subject,
       programId: programId || null,
-      mimeType: req.file.mimetype,
-      size: req.file.size,
+      assignedReviewerId: assignedReviewerId || null,
+      mimeType: req.file?.mimetype || null,
+      size: req.file?.size || null,
       companyId,
       requestedByUserId: req.user.sub,
     });
@@ -46,8 +48,8 @@ async function submitDocument(req, res, next) {
 
 async function listDocuments(req, res, next) {
   try {
-    const { page = 1, limit = 20, status } = req.query;
-    const result = await documentService.listDocuments({ user: req.user, page, limit, status });
+    const { page = 1, limit = 20, status, workflowStatus } = req.query;
+    const result = await documentService.listDocuments({ user: req.user, page, limit, status, workflowStatus });
     return res.json({ success: true, ...paginate(result.items, result) });
   } catch (err) {
     return next(err);
@@ -117,9 +119,15 @@ async function issueDocument(req, res, next) {
       id: req.params.id,
       issuerUserId: req.user.sub,
       expiryAt: req.body?.expiryAt || null,
+      // Optional Final Certificate PDF (multipart) — the only file we store.
+      buffer: bufferFromReq(req),
+      filename: req.body?.filename || req.file?.originalname || null,
+      mimeType: req.file?.mimetype || null,
     });
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ } }
     return res.json({ success: true, data: doc });
   } catch (err) {
+    if (req.file?.path) { try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ } }
     logger.error('issueDocument failed', { error: err.message, id: req.params.id });
     return next(err);
   }

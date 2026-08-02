@@ -40,7 +40,8 @@ router.get('/:id', requireAuth(ANY_AUTH), documentController.getDocument);
 // Submit a review (sub-admin / admin). Enforces 0–100 + one-per-officer.
 router.post('/:id/review', requireAuth(REVIEWER), documentController.reviewDocument);
 
-// Issue (admin only). Enforces the review-before-issue gate.
-router.post('/:id/issue', requireAuth(['super_admin']), documentController.issueDocument);
+// Issue (admin only). Enforces the review-before-issue gate. Optionally accepts
+// the Final Certificate PDF (multipart 'file') — the only file the platform stores.
+router.post('/:id/issue', requireAuth(['super_admin']), uploadSingle('file'), documentController.issueDocument);
 
 module.exports = router;

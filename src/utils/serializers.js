@@ -56,6 +56,11 @@ function toDocItem(cert) {
     ...(c.programType ? { programType: c.programType } : {}),
     ...(c.programId ? { programId: String(c.programId._id || c.programId) } : {}),
     ...(latestRev ? { reviewStatus: latestRev.decision } : {}),
+    // Workflow reframe: two-value status (a certification case is "completed"
+    // once it reaches the registry) + the assigned reviewer.
+    workflowStatus: ['issued', 'revoked', 'expired'].includes(c.status) ? 'completed' : 'in_progress',
+    ...(c.assignedReviewerName ? { assignedReviewer: c.assignedReviewerName } : {}),
+    ...(c.assignedReviewerId ? { assignedReviewerId: String(c.assignedReviewerId._id || c.assignedReviewerId) } : {}),
     reviews: Array.isArray(c.reviews) ? c.reviews.map(toReview) : [],
   };
 }

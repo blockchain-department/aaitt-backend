@@ -28,6 +28,8 @@ router.use('/regulators', regulator);
 router.use('/soroban', soroban);
 // P3: document lifecycle (the approved frontend's /documents surface) + reviewers.
 router.use('/documents', documents);
+// Workflow reframe: /workflows is an alias of the same lifecycle surface.
+router.use('/workflows', documents);
 router.use('/sub-admins', subAdmins);
 // P4: multi-sig governance (proposals + N-of-M settings).
 router.use('/proposals', proposals);
