@@ -66,14 +66,15 @@ async function inviteSubAdmin({ name, email, password = null, wallet = null, inv
 
 /** activateSubAdmin — register on chain (add_sub_admin) -> status active. */
 async function activateSubAdmin(id, { adminUserId = null, adapter = getAdapter() } = {}) {
-  const sa = await SubAdmin.findById(id);
+  const sa = await SubAdmin.findById(id).select('+walletSecretEnc');
   if (!sa) throw new AppError(404, 'Sub-admin not found');
   if (sa.status === 'active') return toSubAdmin(sa);
   if (!sa.walletAddress) throw new AppError(409, 'Sub-admin has no wallet to register');
 
   // B5: fund the custodial wallet (testnet) so it can later sign submit_review /
   // approve_proposal. Best-effort, real-mode only; never blocks activation.
-  await fundIfEnabled(sa.walletAddress);
+  // Option 2: with SPONSOR_FEES on, the secret lets us sponsor-create (0 balance).
+  await fundIfEnabled(sa.walletAddress, sa.walletSecretEnc);
 
   const mainAdmin = await adapter.mainAdminAddress();
   const { mirrored } = await indexer.writeThrough({

@@ -14,6 +14,7 @@
 const { withLock } = require('../utils/lock');
 const logger = require('../utils/logger');
 const { runExpiryJob } = require('./jobs/expiry.job');
+const { runTreasuryBalanceJob } = require('./jobs/treasuryBalance.job');
 const { processOutbox } = require('./outbox.service');
 const reconcile = require('./reconcile.service');
 
@@ -43,6 +44,7 @@ function startScheduler() {
   const outboxMs = Number(process.env.OUTBOX_JOB_INTERVAL_MS || 30000);
   const expiryMs = Number(process.env.EXPIRY_JOB_INTERVAL_MS || 3600000);
   const reconcileMs = Number(process.env.RECONCILE_JOB_INTERVAL_MS || 21600000);
+  const treasuryMs = Number(process.env.TREASURY_JOB_INTERVAL_MS || 1800000); // 30 min
 
   // Lease < interval, but generous enough to cover a normal run.
   registerInterval('outbox', outboxMs, Math.min(outboxMs, 60000), () => processOutbox({}));
@@ -52,8 +54,10 @@ function startScheduler() {
     await reconcile.reconcileGovernance({ fix: true });
     await reconcile.reconcileProposals({ fix: true });
   });
+  // Central fee-account low-balance monitor (Option 2).
+  registerInterval('treasury', treasuryMs, 5 * 60 * 1000, () => runTreasuryBalanceJob({}));
 
-  logger.info('Scheduler started', { outboxMs, expiryMs, reconcileMs });
+  logger.info('Scheduler started', { outboxMs, expiryMs, reconcileMs, treasuryMs });
 }
 
 /** stopScheduler() — clear all interval timers (graceful shutdown / tests). */

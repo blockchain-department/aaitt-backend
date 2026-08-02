@@ -178,7 +178,7 @@ async function approveCompany(id, { approverUserId = null, adapter = getAdapter(
 
   // B5: fund the custodial wallet (testnet) so it can later sign store_document.
   // Best-effort, real-mode only; never blocks approval.
-  await fundIfEnabled(company.walletAddress);
+  await fundIfEnabled(company.walletAddress, company.walletSecretEnc);
 
   const { mirrored } = await indexer.writeThrough({
     adapter,

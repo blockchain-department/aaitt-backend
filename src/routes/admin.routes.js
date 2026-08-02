@@ -10,6 +10,7 @@ const { requireAuth } = require('../middlewares/auth.middleware');
 router.post('/jobs/expiry', requireAuth(['super_admin']), adminController.runExpiry);
 router.post('/jobs/outbox', requireAuth(['super_admin']), adminController.runOutbox);
 router.post('/jobs/reconcile', requireAuth(['super_admin']), adminController.runReconcile);
+router.post('/jobs/treasury-balance', requireAuth(['super_admin']), adminController.runTreasuryBalance);
 
 // Audit trail (who did what when — includes auth failures, D13).
 router.get('/audit', requireAuth(['super_admin']), auditController.listAudit);

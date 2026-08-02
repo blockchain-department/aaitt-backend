@@ -63,10 +63,12 @@ describe('templates CRUD + .docx download', () => {
 });
 
 describe('frameworks read-only', () => {
-  it('lists active frameworks (no direct create endpoint)', async () => {
+  it('is read-only (no direct create endpoint)', async () => {
     await runSeed();
     const list = await frameworkService.listFrameworks({});
-    expect(list.pagination.total).toBeGreaterThanOrEqual(5);
+    // Regulations (GDPR/ISO/…) are no longer seeded — the platform stopped
+    // managing them. The endpoint stays read-only regardless.
+    expect(list.pagination.total).toBeGreaterThanOrEqual(0);
     expect(typeof frameworkService.createFramework).toBe('undefined'); // writes go via governance only
   });
 });
@@ -141,9 +143,11 @@ describe('notifications', () => {
 describe('seed-p5', () => {
   it('is idempotent', async () => {
     const first = await runSeed();
-    expect(first.frameworks).toBeGreaterThan(0);
+    // Frameworks/regulations are no longer seeded; programs + templates are.
+    expect(first.programs).toBeGreaterThan(0);
     const second = await runSeed();
-    expect(second.frameworks).toBe(0); // already seeded
-    expect(second.templates).toBe(0);
+    expect(second.frameworks).toBe(0);
+    expect(second.templates).toBe(0); // already seeded
+    expect(second.programs).toBe(0);
   });
 });

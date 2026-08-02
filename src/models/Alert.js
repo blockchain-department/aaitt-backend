@@ -22,7 +22,7 @@ const alertSchema = new mongoose.Schema({
   severity: { type: String, enum: ['info', 'warning', 'critical'], default: 'info', index: true },
 
   // Categorize the source so the expiry job can avoid duplicate alerts.
-  kind: { type: String, enum: ['expiry', 'review', 'governance', 'other'], default: 'other', index: true },
+  kind: { type: String, enum: ['expiry', 'review', 'governance', 'funding', 'other'], default: 'other', index: true },
 
   resolved: { type: Boolean, default: false, index: true },
   resolvedAt: { type: Date, default: null },

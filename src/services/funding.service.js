@@ -16,11 +16,15 @@
 // funded key). Implement mainnetFund(publicKey) and branch on NETWORK_PASSPHRASE;
 // the call site (fundIfEnabled) does not change.
 // ---------------------------------------------------------------------------
+const { Keypair } = require('@stellar/stellar-sdk');
 const logger = require('../utils/logger');
 const AppError = require('../utils/AppError');
 const { selectedAdapter } = require('../config/env');
+const { decryptSecret } = require('../utils/wallet');
+const rpc = require('./sorobanAdapter/rpc');
 
 const autoFundEnabled = () => String(process.env.AUTO_FUND_WALLETS).toLowerCase() === 'true';
+const sponsorFeesEnabled = () => String(process.env.SPONSOR_FEES || '').toLowerCase() === 'true';
 const isMainnet = () => /public/i.test(String(process.env.NETWORK_PASSPHRASE || ''));
 
 /**
@@ -61,9 +65,26 @@ async function fundWallet(publicKey) {
  * and returns a status object instead of throwing, so onboarding never fails on a
  * funding hiccup (the wallet can be funded later via POST /admin/wallets/fund).
  */
-async function fundIfEnabled(publicKey) {
-  if (!autoFundEnabled()) return { funded: false, skipped: 'auto-fund-disabled' };
+async function fundIfEnabled(publicKey, walletSecretEnc = null) {
   if (selectedAdapter() !== 'real') return { funded: false, skipped: 'stub-mode' };
+
+  // Option 2 — when fee-sponsorship is on, CREATE the account from the central
+  // (service) account with sponsored reserves so the user holds ZERO XLM; its
+  // fees are then covered by fee-bumps. This runs INDEPENDENTLY of the legacy
+  // AUTO_FUND_WALLETS flag — the account must exist even though it holds no XLM.
+  if (sponsorFeesEnabled() && walletSecretEnc) {
+    try {
+      const kp = Keypair.fromSecret(decryptSecret(walletSecretEnc));
+      const res = await rpc.sponsorCreateAccount(kp);
+      return { funded: true, sponsored: true, ...res };
+    } catch (err) {
+      logger.warn('sponsored creation failed (non-fatal — retry via ops)', { pub: publicKey && publicKey.slice(0, 8), error: err.message });
+      return { funded: false, error: err.message };
+    }
+  }
+
+  // Legacy friendbot funding (testnet), gated by AUTO_FUND_WALLETS.
+  if (!autoFundEnabled()) return { funded: false, skipped: 'auto-fund-disabled' };
   try {
     return await fundWallet(publicKey);
   } catch (err) {
